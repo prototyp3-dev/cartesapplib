@@ -6,6 +6,9 @@ from cartesi.abi import Address, UInt256, Bytes, Bytes32
 
 from cartesapp.output import contract_call
 
+from cartesapplib.common.portals import DEFAULT_PORTAL_ADDRESSES, PORTAL_KEYS, validate_config, \
+    resolve_portal_addresses
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -25,11 +28,17 @@ TRANSFER_ERC1155_BATCH = b'c\x8a\xc6\xf9'
 
 # Portal addresses (defaults; can be overridden via LEDGER_CONFIG)
 
-ETHER_PORTAL_ADDRESS = "0x8b53327575ac999bdfa8003f4b5134DFF9027516"
-ERC20_PORTAL_ADDRESS = "0x22E57511C30CcE6CDaa742E13CE3b774fDC663b1"
-ERC721_PORTAL_ADDRESS = "0xcA3a0a47915C12F020CF70B938aCC8e744414cb8"
-ERC1155_SINGLE_PORTAL_ADDRESS = "0x13663E193673756a02e84b724B8a3422A9a7aab4"
-ERC1155_BATCH_PORTAL_ADDRESS = "0x3649c5E2De91C69a7Bb80D864f0039da5E511096"
+ETHER_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["ether_portal_address"]
+ERC20_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc20_portal_address"]
+ERC721_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc721_portal_address"]
+ERC1155_SINGLE_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc1155_single_portal_address"]
+ERC1155_BATCH_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc1155_batch_portal_address"]
+
+# Every key initialize() reads; anything else in LEDGER_CONFIG is rejected (likely a typo)
+LEDGER_ALLOWED_KEYS = PORTAL_KEYS + (
+    "mem_file", "memory_size", "max_accounts", "max_assets", "max_balances", "offset",
+    "single_asset_account_drive", "account_drive_token", "assets_enabled", "assets_disabled",
+)
 
 
 # Settings
@@ -189,11 +198,14 @@ def initialize(config):
     from cartesapp.output import add_output, submit_contract_call
     from cartesapp.context import Context, get_metadata, get_low_level_rollup, get_ledger
 
-    ether_portal_address = config.get('ether_portal_address') or ETHER_PORTAL_ADDRESS
-    erc20_portal_address = config.get('erc20_portal_address') or ERC20_PORTAL_ADDRESS
-    erc721_portal_address = config.get('erc721_portal_address') or ERC721_PORTAL_ADDRESS
-    erc1155_single_portal_address = config.get('erc1155_single_portal_address') or ERC1155_SINGLE_PORTAL_ADDRESS
-    erc1155_batch_portal_address = config.get('erc1155_batch_portal_address') or ERC1155_BATCH_PORTAL_ADDRESS
+    validate_config(config, LEDGER_ALLOWED_KEYS, "ledger app config")
+    portal_addresses = resolve_portal_addresses(config, "ledger app config")
+    ether_portal_address = portal_addresses['ether_portal_address']
+    erc20_portal_address = portal_addresses['erc20_portal_address']
+    erc721_portal_address = portal_addresses['erc721_portal_address']
+    erc1155_single_portal_address = portal_addresses['erc1155_single_portal_address']
+    erc1155_batch_portal_address = portal_addresses['erc1155_batch_portal_address']
+    LOGGER.info(f"Ledger portal addresses: {portal_addresses}")
 
     # Helpers
 

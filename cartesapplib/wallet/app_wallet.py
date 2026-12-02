@@ -8,18 +8,34 @@ from cartesapp.storage import Entity, helpers
 from cartesapp.input import mutation, query
 from cartesapp.output import output, add_output, event, emit_event, contract_call, submit_contract_call
 from cartesapp.context import get_metadata, get_app_contract
-from cartesapp.utils import int2hex256, hex2562int, uint2hex256, hex2562uint
+from cartesapp.utils import uint2hex256, hex2562uint, get_function_signature
+
+from cartesapplib.common.portals import DEFAULT_PORTAL_ADDRESSES, PORTAL_KEYS, validate_config, \
+    resolve_portal_addresses
 
 LOGGER = logging.getLogger(__name__)
 
 
-# config
+# Portal addresses (defaults; can be overridden via WALLET_CONFIG in an app's settings.py)
+#
+# WALLET_CONFIG = {
+#     "ether_portal_address": "0x...",
+#     "erc20_portal_address": "0x...",
+#     "erc721_portal_address": "0x...",
+#     "erc1155_single_portal_address": "0x...",
+#     "erc1155_batch_portal_address": "0x...",
+# }
+#
+# Any subset of keys may be given; missing keys keep the default. Unknown keys or
+# malformed addresses raise at startup. The override is applied when cartesapp
+# loads the wallet (ENABLE_WALLET = True), so these module constants always hold
+# the defaults.
 
-ETHER_PORTAL_ADDRESS = "0x8b53327575ac999bdfa8003f4b5134DFF9027516"
-ERC20_PORTAL_ADDRESS = "0x22E57511C30CcE6CDaa742E13CE3b774fDC663b1"
-ERC721_PORTAL_ADDRESS = "0xcA3a0a47915C12F020CF70B938aCC8e744414cb8"
-ERC1155_SINGLE_PORTAL_ADDRESS = "0x13663E193673756a02e84b724B8a3422A9a7aab4"
-ERC1155_BATCH_PORTAL_ADDRESS = "0x3649c5E2De91C69a7Bb80D864f0039da5E511096"
+ETHER_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["ether_portal_address"]
+ERC20_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc20_portal_address"]
+ERC721_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc721_portal_address"]
+ERC1155_SINGLE_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc1155_single_portal_address"]
+ERC1155_BATCH_PORTAL_ADDRESS = DEFAULT_PORTAL_ADDRESSES["erc1155_batch_portal_address"]
 
 
 ether_deposit_template = '''
@@ -128,6 +144,10 @@ export async function depositErc1155Batch(
 # Settings
 
 def get_settings_module():
+    # cartesapp's Manager calls this after it has imported every app's settings and
+    # FILES, and before it binds mutations to the router, so this is where
+    # WALLET_CONFIG gets applied.
+    _apply_wallet_config()
     import types
     module_name = "wallet.settings"
     mod = types.ModuleType(module_name)
@@ -1057,8 +1077,44 @@ def TransferErc1155Batch(payload: TransferErc1155BatchPayload) -> bool: # camel 
     LOGGER.debug(f"{metadata.msg_sender} transfered ids {payload.ids} the {payload.amounts} amounts of {payload.token} token to {receiver}")
     return True
 
+# Config
+
+_DEPOSIT_MUTATIONS = {
+    "ether_portal_address": deposit_ether,
+    "erc20_portal_address": deposit_erc20,
+    "erc721_portal_address": deposit_erc721,
+    "erc1155_single_portal_address": deposit_erc1155_single,
+    "erc1155_batch_portal_address": deposit_erc1155_batch,
+}
+
+def _get_wallet_config() -> dict:
+    from cartesapp.setting import Setting
+    config = None
+    config_source = None
+    for module_name, stg in Setting.settings.items():
+        if not hasattr(stg, 'WALLET_CONFIG'):
+            continue
+        stg_config = getattr(stg, 'WALLET_CONFIG')
+        validate_config(stg_config, PORTAL_KEYS, f"wallet app config ({module_name}.WALLET_CONFIG)")
+        if config is not None and stg_config != config:
+            raise Exception(f"Conflicting WALLET_CONFIG in {config_source} and {module_name} settings")
+        config = stg_config
+        config_source = module_name
+    return config if config is not None else {}
+
+def _apply_wallet_config():
+    from cartesapp.input import Mutation
+    portal_addresses = resolve_portal_addresses(_get_wallet_config(), "wallet app config")
+    for key, func in _DEPOSIT_MUTATIONS.items():
+        configs = Mutation.configs.get(".".join(get_function_signature(func)))
+        if configs is None: # mutation not registered (e.g. registry reset), nothing to route
+            continue
+        # always set (default included) so repeated loads don't keep a stale override
+        configs['msg_sender'] = portal_addresses[key]
+    LOGGER.debug(f"Wallet portal addresses: {portal_addresses}")
+
 # Queries
-@query(module_name='ledger', path_params=['address'])
+@query(module_name='wallet', path_params=['address'])
 def balance(payload: BalancePayload) -> bool:
     user_balance = get_wallet(payload.address).balance()
     add_output(user_balance)
